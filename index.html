@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>POS vs Accounting Reconciliation</title>
+<style>
+:root{--bg:#fff;--fg:#1c2430;--mut:#667085;--card:#f5f7fa;--bd:#d9dee5;--hi:#c62828;--md:#b26a00;--lo:#2e7d32;--acc:#1f4e9c}
+@media(prefers-color-scheme:dark){:root{--bg:#14181f;--fg:#e8ecf2;--mut:#98a2b3;--card:#1d232d;--bd:#323b49;--hi:#ff7a7a;--md:#ffb454;--lo:#7ddc8a;--acc:#7aa7ff}}
+body{margin:0;font:15px/1.5 system-ui,Segoe UI,Arial,sans-serif;background:var(--bg);color:var(--fg)}
+main{max-width:1100px;margin:auto;padding:20px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:26px 0 8px}p.s{color:var(--mut);margin:0 0 16px}
+.box{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px;margin-bottom:12px}
+label{display:block;font-weight:600;margin:8px 0 4px}
+button{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:9px 16px;font-size:15px;cursor:pointer;margin:12px 8px 0 0}
+button:disabled{opacity:.5}
+.kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.kpi div{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:10px}
+.kpi b{display:block;font-size:20px}.kpi span{color:var(--mut);font-size:12px}
+.tw{overflow-x:auto}table{border-collapse:collapse;width:100%}
+th,td{border-bottom:1px solid var(--bd);padding:6px 8px;text-align:left;vertical-align:top}th{color:var(--mut);font-size:12px;text-transform:uppercase}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.HIGH{color:var(--hi);font-weight:700}.MEDIUM{color:var(--md);font-weight:700}.LOW{color:var(--lo);font-weight:700}.INFO{color:var(--mut);font-weight:700}
+.note{color:var(--mut);font-size:13px}
+</style></head><body><main>
+<h1>POS vs Accounting Reconciliation</h1>
+<p class="s">Upload the two Odoo exports. Everything is processed in your browser; nothing is uploaded or stored.</p>
+<div class="box">
+<label for="pf">1. POS orders (pos.order export, .xlsx)</label><input type="file" id="pf" accept=".xlsx,.xls,.csv">
+<label for="jf">2. Journal entries (account.move export, .xlsx)</label><input type="file" id="jf" accept=".xlsx,.xls,.csv">
+<button id="go" disabled>Run audit</button><button id="dl" disabled>Download Excel report</button>
+</div>
+<div id="out"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="app.js"></script>
+<script>
+let files={},result=null;
+const $=id=>document.getElementById(id), fmt=n=>Math.round(n).toLocaleString('en-US');
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function read(f){return new Promise((res,rej)=>{const r=new FileReader();r.onerror=rej;r.onload=e=>{const wb=XLSX.read(e.target.result,{type:'array',cellDates:true});
+  res(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:null}));};r.readAsArrayBuffer(f);});}
+['pf','jf'].forEach(id=>$(id).addEventListener('change',e=>{files[id]=e.target.files[0];$('go').disabled=!(files.pf&&files.jf);}));
+function table(cols,rows){return '<div class="tw"><table><tr>'+cols.map(c=>`<th class="${c.n?'n':''}">${c.h}</th>`).join('')+'</tr>'+
+  rows.map(r=>'<tr>'+cols.map(c=>`<td class="${c.n?'n':''} ${c.cls?r[c.k]:''}">${c.n?fmt(r[c.k]):esc(r[c.k])}</td>`).join('')+'</tr>').join('')+'</table></div>';}
+$('go').onclick=async()=>{try{
+  result=analyse(await read(files.pf),await read(files.jf));const s=result.summary;
+  const k=(v,l)=>`<div><b>${v}</b><span>${l}</span></div>`;
+  $('out').innerHTML='<h2>Variance</h2><div class="kpi">'+k(fmt(s.paidTotal),`POS paid sales (${s.paidOrders} orders)`)+k(fmt(s.postedReceipts),'Posted in accounting (receipts)')+
+   k(fmt(s.variance),'UNRECONCILED VARIANCE')+k(fmt(s.newTotal),`Unpaid draft orders (${s.newOrders})`)+k(fmt(s.cashDifference),'Cash differences booked')+k(fmt(s.stockTotal),`Stock valuation posted (${s.stockLines} lines)`)+'</div>'+
+   '<h2>By session</h2>'+table([{h:'Session',k:'session'},{h:'POS',k:'pos'},{h:'Orders',k:'orders',n:1},{h:'POS paid',k:'posPaid',n:1},{h:'Unpaid (New)',k:'unpaidNew',n:1},{h:'Posted',k:'posted',n:1},{h:'Variance',k:'variance',n:1},{h:'Status',k:'status'}],result.sessions)+
+   '<h2>POS paid by payment method</h2>'+table([{h:'Method',k:'method'},{h:'Orders',k:'orders',n:1},{h:'Amount',k:'amount',n:1}],result.methods)+
+   '<h2>Exceptions and actions</h2>'+table([{h:'Severity',k:'sev',cls:1},{h:'Area',k:'area'},{h:'Finding',k:'finding'},{h:'Amount',k:'amount',n:1},{h:'Action',k:'action'}],result.exceptions)+
+   '<p class="note">Variance = POS paid sales minus receipt entries posted for the same session. It is only valid if both exports cover complete sessions and the same dates.</p>';
+  $('dl').disabled=false;}catch(e){$('out').innerHTML='<p class="HIGH">Could not read the files: '+esc(e.message)+'</p>';}};
+$('dl').onclick=()=>{const wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet([result.summary]),'Summary');
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(result.sessions),'By session');
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(result.methods),'By method');
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(result.exceptions),'Exceptions');
+  XLSX.writeFile(wb,'POS_Reconciliation_Report.xlsx');};
+</script></main></body></html>

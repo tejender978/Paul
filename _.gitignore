@@ -1,0 +1,5 @@
+data/
+*.xlsx
+*.xls
+*.csv
+node_modules/
